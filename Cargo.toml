@@ -8,3 +8,6 @@ anyhow = "1.0.102"
 camino = "1.2.2"
 clap = { version = "4.6.1", features = ["derive"] }
 ignore = "0.4.26"
+indicatif = "0.18.4"
+rayon = "1.12.0"
+trash = "5.2.6"

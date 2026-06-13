@@ -1,41 +1,40 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use camino::Utf8PathBuf;
 use clap::Parser;
 use std::io::{self, Write};
 
 #[derive(Parser, Debug)]
-#[command(version, about, long_about = None)]
+#[command(
+    name = "walk-dead",
+    version,
+    about = "Finds and removes empty files and directories",
+    long_about = None
+)]
 pub struct Cli {
-    /// Путь к директории для анализа
     #[arg(value_name = "PATH")]
     pub path: Utf8PathBuf,
-    // Приступить к исправлению (удалению) сразу после анализа, без подтверждения
-    // #[arg(value_name = "FIX")]
-    // pub fix: bool,
+
+    #[arg(long, short = 'a', help = "Apply deletion without confirmation")]
+    pub apply: bool,
+
+    #[arg(long, short = 't', help = "Move to trash instead of permanent delete")]
+    pub trash: bool,
 }
 
-pub fn input(msg: &str) -> Result<String> {
-    print!("{} ", msg);
+pub fn confirm_deletion(count: usize) -> Result<bool> {
+    print!("\nDelete {} items? [y/N]: ", count);
     io::stdout().flush()?;
 
     let mut input = String::new();
-
-    io::stdin()
-        .read_line(&mut input)
-        .context("Не удалось прочитать ввод")?;
-
-    Ok(input)
-}
-
-pub fn ask_confirm(msg: &str) -> Result<bool> {
-    print!("{} (yes/no): ", msg);
-    io::stdout().flush()?;
-
-    let mut input = String::new();
-    io::stdin()
-        .read_line(&mut input)
-        .context("Не удалось прочитать ввод")?;
+    io::stdin().read_line(&mut input)?;
 
     let trimmed = input.trim().to_lowercase();
-    Ok(trimmed == "yes" || trimmed == "y")
+    Ok(matches!(trimmed.as_str(), "y" | "yes"))
+}
+
+pub fn pause() {
+    print!("\nPress Enter to exit...");
+    let _ = io::stdout().flush();
+    let mut buf = String::new();
+    let _ = io::stdin().read_line(&mut buf);
 }
