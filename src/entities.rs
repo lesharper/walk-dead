@@ -1,21 +1,10 @@
 use camino::Utf8PathBuf;
 use std::fmt;
 
-#[derive(Debug, Clone)]
-pub struct EmptyDir {
-    pub path: Utf8PathBuf,
-}
-
-#[derive(Debug, Clone)]
-pub struct EmptyFile {
-    pub path: Utf8PathBuf,
-    pub size: u64,
-}
-
 #[derive(Debug, Default)]
 pub struct ScanResult {
-    pub dirs: Vec<EmptyDir>,
-    pub files: Vec<EmptyFile>,
+    pub dirs: Vec<Utf8PathBuf>,
+    pub files: Vec<Utf8PathBuf>,
 }
 
 impl ScanResult {
@@ -32,7 +21,7 @@ impl fmt::Display for ScanResult {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "Empty directories: {}\nEmpty files: {}",
+            "Empty dirs: {}\nEmpty files: {}",
             self.dirs.len(),
             self.files.len()
         )

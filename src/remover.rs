@@ -1,4 +1,5 @@
 use crate::entities::ScanResult;
+use crate::scanner::{is_empty_dir, is_empty_file};
 use camino::Utf8PathBuf;
 use indicatif::{ProgressBar, ProgressStyle};
 use rayon::prelude::*;
@@ -41,21 +42,41 @@ pub fn remove(result: &ScanResult, use_trash: bool) -> RemovalReport {
     );
     pb.set_message("Removing");
 
-    let mut report = RemovalReport::default();
-
-    let dir_results: Vec<_> = result
-        .dirs
-        .par_iter()
-        .map(|dir| {
-            pb.inc(1);
-            let res = if use_trash {
-                trash::delete(&dir.path).map_err(|e| e.to_string())
+    let remove_item = |path: &Utf8PathBuf, is_dir: bool| -> Result<(), String> {
+        if use_trash {
+            if is_dir && !is_empty_dir(path) {
+                return Err("Directory is no longer empty".to_string());
+            }
+            if !is_dir && !is_empty_file(path) {
+                return Err("File is no longer empty".to_string());
+            }
+            trash::delete(path).map_err(|e| e.to_string())
+        } else {
+            // std::fs::remove_dir гарантирует удаление только пустых директорий на уровне ОС
+            if is_dir {
+                std::fs::remove_dir(path).map_err(|e| e.to_string())
             } else {
-                std::fs::remove_dir(&dir.path).map_err(|e| e.to_string())
-            };
-            (dir.path.clone(), res)
-        })
-        .collect();
+                std::fs::remove_file(path).map_err(|e| e.to_string())
+            }
+        }
+    };
+
+    let process_items = |items: &[Utf8PathBuf], is_dir: bool| {
+        items
+            .par_iter()
+            .map(|path| {
+                pb.inc(1);
+                (path.clone(), remove_item(path, is_dir))
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let dir_results = process_items(&result.dirs, true);
+    let file_results = process_items(&result.files, false);
+
+    pb.finish_with_message("Removal complete");
+
+    let mut report = RemovalReport::default();
 
     for (path, res) in dir_results {
         match res {
@@ -64,20 +85,6 @@ pub fn remove(result: &ScanResult, use_trash: bool) -> RemovalReport {
         }
     }
 
-    let file_results: Vec<_> = result
-        .files
-        .par_iter()
-        .map(|file| {
-            pb.inc(1);
-            let res = if use_trash {
-                trash::delete(&file.path).map_err(|e| e.to_string())
-            } else {
-                std::fs::remove_file(&file.path).map_err(|e| e.to_string())
-            };
-            (file.path.clone(), res)
-        })
-        .collect();
-
     for (path, res) in file_results {
         match res {
             Ok(_) => report.removed_files.push(path),
@@ -85,6 +92,5 @@ pub fn remove(result: &ScanResult, use_trash: bool) -> RemovalReport {
         }
     }
 
-    pb.finish_with_message("Removal complete");
     report
 }

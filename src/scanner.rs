@@ -1,22 +1,16 @@
-use crate::entities::{EmptyDir, EmptyFile, ScanResult};
+use crate::entities::ScanResult;
 use anyhow::Result;
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use ignore::Walk;
 use indicatif::{ProgressBar, ProgressStyle};
 use rayon::prelude::*;
 use std::fs;
 use std::sync::mpsc;
 
-pub fn scan(path: &Utf8PathBuf) -> Result<ScanResult> {
-    let (tx, rx) = mpsc::channel::<EntryCandidate>();
+pub fn scan(path: &Utf8Path) -> Result<ScanResult> {
+    let (tx, rx) = mpsc::channel::<(Utf8PathBuf, bool)>();
 
-    let collector = std::thread::spawn(move || {
-        let mut candidates = Vec::new();
-        for candidate in rx {
-            candidates.push(candidate);
-        }
-        candidates
-    });
+    let collector = std::thread::spawn(move || rx.into_iter().collect::<Vec<_>>());
 
     let pb = ProgressBar::new_spinner();
     pb.set_style(
@@ -37,16 +31,15 @@ pub fn scan(path: &Utf8PathBuf) -> Result<ScanResult> {
                     pb.set_position(count);
                 }
 
-                let path = match Utf8PathBuf::from_path_buf(entry.into_path()) {
-                    Ok(p) => p,
-                    Err(p) => {
-                        eprintln!("Warning: skipped invalid UTF-8 path: {:?}", p);
-                        continue;
+                // Избегаем лишних syscall, используя file_type из самой записи (уже прочитано ОС)
+                if let Some(file_type) = entry.file_type() {
+                    match Utf8PathBuf::from_path_buf(entry.into_path()) {
+                        Ok(p) => {
+                            let _ = tx.send((p, file_type.is_dir()));
+                        }
+                        Err(p) => eprintln!("Warning: skipped invalid UTF-8 path: {:?}", p),
                     }
-                };
-
-                let is_dir = path.is_dir();
-                tx.send(EntryCandidate { path, is_dir }).ok();
+                }
             }
             Err(err) => {
                 eprintln!("Warning: walk error: {}", err);
@@ -69,58 +62,36 @@ pub fn scan(path: &Utf8PathBuf) -> Result<ScanResult> {
     );
     pb_check.set_message("Analyzing");
 
-    let results: Vec<_> = candidates
-        .par_iter()
-        .map(|candidate| {
+    // Используем возможности Rayon для параллельной фильтрации и разделения файлов/папок
+    let (dirs, files): (Vec<Utf8PathBuf>, Vec<Utf8PathBuf>) = candidates
+        .into_par_iter()
+        .map(|(path, is_dir)| {
             pb_check.inc(1);
-            check_empty(candidate)
+            let is_empty = if is_dir {
+                is_empty_dir(&path)
+            } else {
+                is_empty_file(&path)
+            };
+            (path, is_dir, is_empty)
         })
-        .collect();
+        .filter(|(_, _, is_empty)| *is_empty) // Оставляем только пустые
+        .partition_map(|(path, is_dir, _)| {
+            if is_dir {
+                rayon::iter::Either::Left(path)
+            } else {
+                rayon::iter::Either::Right(path)
+            }
+        });
 
     pb_check.finish_with_message("Analysis complete");
 
-    let mut scan_result = ScanResult::default();
-    for (maybe_dir, maybe_file) in results {
-        if let Some(dir) = maybe_dir {
-            scan_result.dirs.push(dir);
-        }
-        if let Some(file) = maybe_file {
-            scan_result.files.push(file);
-        }
-    }
-
-    Ok(scan_result)
+    Ok(ScanResult { dirs, files })
 }
 
-#[derive(Debug, Clone)]
-struct EntryCandidate {
-    path: Utf8PathBuf,
-    is_dir: bool,
+pub fn is_empty_dir(path: &Utf8Path) -> bool {
+    fs::read_dir(path).is_ok_and(|mut iter| iter.next().is_none())
 }
 
-fn check_empty(candidate: &EntryCandidate) -> (Option<EmptyDir>, Option<EmptyFile>) {
-    match candidate.is_dir {
-        true => fs::read_dir(&candidate.path)
-            .is_ok_and(|mut iter| iter.next().is_none())
-            .then(|| {
-                (
-                    Some(EmptyDir {
-                        path: candidate.path.clone(),
-                    }),
-                    None,
-                )
-            }),
-        false => fs::metadata(&candidate.path)
-            .is_ok_and(|m| m.len() == 0)
-            .then(|| {
-                (
-                    None,
-                    Some(EmptyFile {
-                        path: candidate.path.clone(),
-                        size: 0,
-                    }),
-                )
-            }),
-    }
-    .unwrap_or((None, None))
+pub fn is_empty_file(path: &Utf8Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.len() == 0)
 }
