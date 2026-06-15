@@ -1,23 +1,23 @@
-# walk-dead
+# walk-dead 🧟
 
-Finds and removes empty files and directories. Respects `.gitignore` — ignored paths are never touched.
+A blazing-fast CLI tool written in Rust to find and eliminate empty files and directories. Respects `.gitignore` — ignored paths are never touched.
 
-## Features
+## ✨ Features
 
-- **Empty file detection** — files with zero bytes
-- **Empty directory detection** — directories with no entries
-- **Gitignore-aware** — uses the `ignore` crate, so hidden and gitignored paths are skipped automatically
-- **Parallel scanning and deletion** — powered by `rayon`
-- **Progress indicators** — spinner during scan, progress bar during analysis and removal
-- **Safe modes** — dry-run by default, permanent delete with `--apply`, move-to-trash with `--trash`
-- **Concurrent safety** — re-checks emptiness before each deletion, so the result is correct even if something changes mid-run
+* **Blazing Fast** — utilizes multi-threaded filesystem traversal (`ignore` crate) and parallel processing (`rayon`) for maximum performance and minimal memory footprint.
+* **Deep Cleaning (`--cycle`)** — automatically re-scans and removes newly emptied parent directories in a loop until the tree is completely clean.
+* **Smart Deletion Strategy** — removes independent files in parallel, while directories are sorted by depth and removed bottom-up to prevent filesystem race conditions.
+* **Gitignore-aware** — hidden and gitignored paths are skipped automatically.
+* **Safe Modes** — interactive dry-run by default, immediate permanent delete with `--apply`, and move-to-trash support with `--trash`.
+* **Concurrent Safety** — re-checks emptiness immediately before deletion, ensuring correctness even if external changes occur mid-run.
 
-## Installation
+## 🚀 Installation
 
 ### From source
 
 ```bash
 cargo install --path .
+
 ```
 
 ### Build locally
@@ -26,98 +26,79 @@ cargo install --path .
 git clone https://github.com/yourname/walk-dead.git
 cd walk-dead
 cargo build --release
-```
-
-The binary will be in `target/release/walk-dead.exe` (Windows) or `target/release/walk-dead` (Linux/macOS).
-
-## Usage
 
 ```
+
+The binary will be located at `target/release/walk-dead.exe` (Windows) or `target/release/walk-dead` (Linux/macOS).
+
+## 🛠 Usage
+
+```bash
 walk-dead <PATH> [OPTIONS]
+
 ```
 
-| Flag | Description |
-|------|-------------|
-| `-a`, `--apply` | Actually delete items (without this flag it's a dry-run) |
-| `-t`, `--trash` | Move items to trash instead of permanent deletion |
-| `-V`, `--version` | Print version |
+### Options
 
-### Dry run (default)
+| Flag | Short | Description |
+| --- | --- | --- |
+| `--apply` | `-a` | Apply deletion without confirmation (immediate execution). |
+| `--cycle` | `-c` | Scan and delete in a loop until no more empty entities remain. |
+| `--trash` | `-t` | Move items to the system trash instead of permanent deletion. |
+| `--version` | `-V` | Print version information. |
+| `--help` | `-h` | Print help information. |
 
-Scans the directory and shows what would be deleted without touching anything:
+---
+
+### 📖 Examples
+
+#### Interactive Run (Default)
+
+Scans the directory, displays what would be deleted, and asks for your confirmation before taking any action.
 
 ```bash
 walk-dead ./my-project
-```
-
-Output:
 
 ```
-Scanning: ./my-project
 
-Empty dirs: 3
-Empty files: 7
-Scan time: 0.42s
+#### Deep Recursive Cleaning (The Cycle Mode)
 
-Mode: dry-run (use --apply to delete)
-Delete 10 items? [y/N]:
+If deleting empty directories leaves their parent directories empty, this mode will automatically run another pass to clean them up too. It stops when the tree is entirely free of empty items.
+
+```bash
+walk-dead ./my-project --cycle
+
 ```
 
-### Delete with confirmation
+#### Immediate Deletion
+
+Skips the confirmation prompt and permanently deletes empty items right away.
 
 ```bash
 walk-dead ./my-project --apply
+
 ```
 
-Scans, shows results, then asks for confirmation before deleting.
+#### Safe Trash Mode
 
-### Delete without confirmation
+Moves empty items to the system trash bin instead of destroying them permanently. Can be combined with `--apply` and `--cycle`.
 
 ```bash
-walk-dead ./my-project --apply --trash
-```
-
-Moves empty items directly to trash without prompting.
-
-### Permanent delete (no trash)
-
-```bash
-walk-dead ./my-project -a
-```
-
-Permanently removes empty files and directories.
-
-## How it works
-
-1. **Walk** — traverses the directory tree using `ignore::Walk`, which automatically skips `.git` directories and gitignored paths
-2. **Classify** — separates entries into files and directories, then checks emptiness in parallel:
-   - Files: zero bytes (`metadata.len() == 0`)
-   - Directories: no children (`read_dir` returns no entries)
-3. **Report** — prints a summary and asks for confirmation (unless `--apply` is set)
-4. **Remove** — deletes items in parallel. Before each deletion, re-verifies emptiness to handle race conditions. Errors are collected and reported at the end.
-
-## Example output
+walk-dead ./my-project --trash --cycle
 
 ```
-Scanning: C:\Users\me\project
 
-⠁ [00:00:03] Scan complete (4821 items scanned)
-Analyzing (4821/4821)
-Empty dirs: 5
-Empty files: 12
-Scan time: 3.21s
+## ⚙️ How it works
 
-Mode: dry-run (use --apply to delete)
-Delete 17 items? [y/N]: y
+1. **Parallel Walk & Filter** — traverses the directory tree using a multi-threaded `WalkBuilder`. It checks for emptiness (zero bytes for files, no children for directories) directly during the OS read phase, passing only genuinely empty items to the next stage.
+2. **Report** — prints a summary of found items and asks for user confirmation (unless `--apply` is set).
+3. **Smart Removal** — execution is split into two phases:
+* **Files** are deleted concurrently in parallel using `rayon`.
+* **Directories** are sorted by depth and deleted sequentially from the deepest level up to the root, ensuring a parent folder isn't removed before its empty children.
 
-Removing (17/17)
-Removed directories: 5
-Removed files: 12
-Removal time: 0.03s
 
-Total time: 3.47s
-```
+4. **Cycle (Optional)** — if the `--cycle` flag is active, the program repeats the entire process until a scan yields zero empty items.
 
-## License
+## 📝 License
 
 MIT
