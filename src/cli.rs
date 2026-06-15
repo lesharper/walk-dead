@@ -17,6 +17,13 @@ pub struct Cli {
     #[arg(long, short = 'a', help = "Apply deletion without confirmation")]
     pub apply: bool,
 
+    #[arg(
+        long,
+        short = 'c',
+        help = "Scan and delete until there are no more empty entities"
+    )]
+    pub cycle: bool,
+
     #[arg(long, short = 't', help = "Move to trash instead of permanent delete")]
     pub trash: bool,
 }
