@@ -32,27 +32,37 @@ pub fn scan(path: &Utf8Path) -> Result<ScanResult> {
         let counter = Arc::clone(&counter);
 
         Box::new(move |result| {
-            if let Ok(entry) = result {
-                let c = counter.fetch_add(1, Ordering::Relaxed);
-                if c % 100 == 0 {
-                    pb.set_position(c as u64);
-                }
+            // Ранний возврат, если entry с ошибкой
+            let Ok(entry) = result else {
+                return ignore::WalkState::Continue;
+            };
 
-                if let Some(file_type) = entry.file_type() {
-                    if let Ok(p) = Utf8PathBuf::from_path_buf(entry.into_path()) {
-                        let is_dir = file_type.is_dir();
-                        let is_empty = if is_dir {
-                            is_empty_dir(&p)
-                        } else {
-                            is_empty_file(&p)
-                        };
-
-                        if is_empty {
-                            let _ = tx.send((p, is_dir));
-                        }
-                    }
-                }
+            let c = counter.fetch_add(1, Ordering::Relaxed);
+            if c.is_multiple_of(100) {
+                pb.set_position(c as u64);
             }
+
+            // Ранний возврат, если не удалось получить file_type
+            let Some(file_type) = entry.file_type() else {
+                return ignore::WalkState::Continue;
+            };
+
+            // Ранний возврат, если путь не является валидным UTF-8
+            let Ok(p) = Utf8PathBuf::from_path_buf(entry.into_path()) else {
+                return ignore::WalkState::Continue;
+            };
+
+            let is_dir = file_type.is_dir();
+            let is_empty = if is_dir {
+                is_empty_dir(&p)
+            } else {
+                is_empty_file(&p)
+            };
+
+            if is_empty {
+                let _ = tx.send((p, is_dir));
+            }
+
             ignore::WalkState::Continue
         })
     });

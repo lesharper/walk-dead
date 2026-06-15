@@ -3,6 +3,7 @@ use crate::scanner::{is_empty_dir, is_empty_file};
 use camino::Utf8PathBuf;
 use indicatif::{ProgressBar, ProgressStyle};
 use rayon::prelude::*;
+use std::cmp::Reverse;
 use std::fmt;
 
 #[derive(Debug, Default)]
@@ -61,29 +62,17 @@ pub fn remove(result: &ScanResult, use_trash: bool) -> RemovalReport {
         }
     };
 
-    let process_items = |items: &[Utf8PathBuf], is_dir: bool| {
-        items
-            .par_iter()
-            .map(|path| {
-                pb.inc(1);
-                (path.clone(), remove_item(path, is_dir))
-            })
-            .collect::<Vec<_>>()
-    };
-
-    let dir_results = process_items(&result.dirs, true);
-    let file_results = process_items(&result.files, false);
-
-    pb.finish_with_message("Removal complete");
-
     let mut report = RemovalReport::default();
 
-    for (path, res) in dir_results {
-        match res {
-            Ok(_) => report.removed_dirs.push(path),
-            Err(e) => report.errors.push((path, e)),
-        }
-    }
+    // 1. Файлы независимы друг от друга, удаляем их параллельно
+    let file_results: Vec<_> = result
+        .files
+        .par_iter()
+        .map(|path| {
+            pb.inc(1);
+            (path.clone(), remove_item(path, false))
+        })
+        .collect();
 
     for (path, res) in file_results {
         match res {
@@ -92,5 +81,18 @@ pub fn remove(result: &ScanResult, use_trash: bool) -> RemovalReport {
         }
     }
 
+    // 2. Директории сортируем по глубине и удаляем последовательно (снизу вверх)
+    let mut sorted_dirs = result.dirs.clone();
+    sorted_dirs.sort_unstable_by_key(|p| Reverse(p.components().count()));
+
+    for path in sorted_dirs {
+        pb.inc(1);
+        match remove_item(&path, true) {
+            Ok(_) => report.removed_dirs.push(path),
+            Err(e) => report.errors.push((path, e)),
+        }
+    }
+
+    pb.finish_with_message("Removal complete");
     report
 }
